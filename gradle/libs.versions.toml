@@ -14,6 +14,10 @@ mlkitSmartReply = "17.0.4"
 # Week 3: ML Kit GenAI Summarization (Gemini Nano via AICore). Beta, no SLA. Unchanged since its
 # first release; the Oct 26, 2026 ML Kit release notes still list 1.0.0-beta1.
 mlkitGenaiSummarization = "1.0.0-beta1"
+# Week 4: LiteRT-LM, the runtime that runs Gemma 4 E2B on the phone. 0.19.0 is the newest on Google
+# Maven as of Nov 14, 2026 (its notes: faster constrained decoding on GPU, C API 1.0.0). The AAR
+# declares minSdk 24 and ships JNI for arm64-v8a and x86_64 only.
+litertlm = "0.19.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -36,6 +40,9 @@ mlkit-smart-reply = { group = "com.google.mlkit", name = "smart-reply", version.
 # Week 3: the GenAI APIs return Guava ListenableFuture, so we also need ListenableFuture.await().
 mlkit-genai-summarization = { group = "com.google.mlkit", name = "genai-summarization", version.ref = "mlkitGenaiSummarization" }
 kotlinx-coroutines-guava = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-guava", version.ref = "coroutines" }
+
+# Week 4: the model is not a dependency. Only the runtime is. The 2.58 GB file is installed by hand.
+litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

@@ -108,3 +108,57 @@ signatures in `GeminiNanoSummarizer`, which were written from the reference docs
 ```bash
 ./gradlew :app:testDebugUnitTest     # SummaryRulesTest, SuggestionRulesTest, ChatViewModelTest, ScriptedFriendTest
 ```
+
+## Week 4: the friend becomes a model
+
+The scripted friend is replaced by Gemma 4 E2B (2.3B effective parameters, 5.1B with its per-layer
+embeddings, Apache 2.0) running on the phone through LiteRT-LM, behind the same `Replier` seam from
+week 1. One line changed in `ChatViewModel.Factory`. The script stays as the fallback when the model
+file is not on the phone, so the app still works everywhere; it just stops thinking.
+
+```
+app/src/main/java/com/kuza/app
+├── domain/
+│   └── ReplyRules.kt               ModelStatus (a closed set of four), ModelBacked, and ReplyRules (the two gates)
+├── ml/
+│   └── GemmaFriend.kt              LiteRT-LM behind the Replier seam, one engine, one thread, fallback to the script
+└── presentation/
+    ├── ChatViewModel.kt            Factory wires GemmaFriend; model status in ChatState; warm-up at start;
+    │                               the typing beat is now a floor, not a surcharge
+    └── ChatScreen.kt               a one-line ModelLine under the top bar
+```
+
+What changed in the build: `com.google.ai.edge.litertlm:litertlm-android:0.19.0` (the newest on Google
+Maven as of Nov 14, 2026) and an `abiFilters` line for `arm64-v8a` and `x86_64`, the two ABIs the
+runtime ships. The model is not a dependency and is not in the APK. It never will be.
+
+Device requirements: a 64-bit Android 8.0+ phone with about 3 GB free storage for the file and
+enough RAM to hold it. The published numbers are for a Galaxy S26 Ultra on CPU: 557 tokens per second
+prefill, 46.9 tokens per second decode, 1.8 s to the first token, about 1.7 GB of CPU memory while
+answering. Older or smaller phones will be slower; 8 GB of RAM is comfortable, 6 GB is a gamble, and
+the emulator works only on an x86_64 image with plenty of RAM. The engine load itself takes seconds
+(the docs say up to 10) and happens once per process, at app start.
+
+Installing the model (debug builds only; `run-as` needs a debuggable app):
+
+```bash
+# 2.58 GB, from huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+adb push gemma-4-E2B-it.litertlm /data/local/tmp/gemma-4-E2B-it.litertlm
+adb shell run-as com.kuza.app cp /data/local/tmp/gemma-4-E2B-it.litertlm files/
+adb shell rm /data/local/tmp/gemma-4-E2B-it.litertlm
+```
+
+The app looks for exactly `files/gemma-4-E2B-it.litertlm`. Without it, the status line says the
+friend is reading from a script. With it, the line reports the load time once the engine is up.
+
+Honest notes: CPU backend only this week; `Backend.GPU()` needs two `uses-native-library` entries in
+the manifest and gets its own treatment later. Thinking is turned off in `ConversationConfig`, output
+is capped at 48 tokens, and `ReplyRules.clean` keeps one line of at most 160 characters. Every reply
+is its own short conversation prefilled with the last 12 messages, which costs about half a second of
+prefill per turn on the S26 and makes the model's memory exactly the app's transcript, no more. This
+week's code was written without an Android toolchain on the machine that wrote it; `ReplyRulesTest`
+was compiled and run against Kotlin 2.0.21 here, the rest is on Ali's machine before the tag.
+
+```bash
+./gradlew :app:testDebugUnitTest     # ReplyRulesTest, ChatViewModelTest, and the earlier weeks
+```

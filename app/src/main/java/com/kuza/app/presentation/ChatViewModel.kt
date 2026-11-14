@@ -7,6 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kuza.app.domain.Author
 import com.kuza.app.domain.Message
+import com.kuza.app.domain.ModelBacked
+import com.kuza.app.domain.ModelStatus
 import com.kuza.app.domain.Replier
 import com.kuza.app.domain.ScriptedFriend
 import com.kuza.app.domain.NoSuggestions
@@ -15,6 +17,7 @@ import com.kuza.app.domain.Suggester
 import com.kuza.app.domain.Summarizer
 import com.kuza.app.domain.Summary
 import com.kuza.app.ml.GeminiNanoSummarizer
+import com.kuza.app.ml.GemmaFriend
 import com.kuza.app.ml.SmartReplySuggester
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -35,6 +40,8 @@ data class ChatState(
     val summary: Summary? = null,
     /** Week 3: a summary is being fetched or computed. The button is disabled meanwhile. */
     val summarizing: Boolean = false,
+    /** Week 4: how the friend's model is doing. Null means the friend has no model and never claimed one. */
+    val model: ModelStatus? = null,
 )
 
 sealed interface ChatIntent {
@@ -66,11 +73,13 @@ class ChatViewModel(
         // Week 1: the friend reads from a script. This is the only line that changes in week 4.
         // Week 2: the phone suggests your side of the chat with ML Kit Smart Reply.
         // Week 3: Gemini Nano, borrowed from AICore, summarizes the thread. The friend is still unchanged.
+        // Week 4: the friend is Gemma 4 E2B on LiteRT-LM. The script stays as the fallback when the
+        // model file is not on the phone. This is the one line that changed.
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 ChatViewModel(
-                    replier = ScriptedFriend(),
+                    replier = GemmaFriend(app, fallback = ScriptedFriend()),
                     suggester = SmartReplySuggester(),
                     summarizer = GeminiNanoSummarizer(app),
                 )
@@ -85,6 +94,15 @@ class ChatViewModel(
     private var suggestJob: Job? = null
     private var summaryJob: Job? = null
     private var nextId = 1L
+
+    init {
+        // Week 4: a model-backed friend reports its status and gets woken up before the first message,
+        // so the load (seconds, gigabytes) overlaps with you typing instead of following your tap.
+        (replier as? ModelBacked)?.let { backed ->
+            backed.status.onEach { s -> _state.update { it.copy(model = s) } }.launchIn(viewModelScope)
+            viewModelScope.launch(io) { backed.warmUp() }
+        }
+    }
 
     fun onIntent(intent: ChatIntent) {
         when (intent) {
@@ -108,8 +126,12 @@ class ChatViewModel(
         replyJob?.cancel()
         replyJob = viewModelScope.launch(io) {
             _state.update { it.copy(friendTyping = true) }
-            delay(typingBeatMs)
+            // Week 4: the beat is a floor, not a surcharge. A scripted friend answers in zero time and
+            // still looks like it typed; a model that took three seconds is not made to wait a fourth.
+            val started = clock()
             val line = replier.reply(_state.value.messages)
+            val remaining = typingBeatMs - (clock() - started)
+            if (remaining > 0) delay(remaining)
             _state.update { it.copy(friendTyping = false) }
             if (line != null) {
                 append(Author.Friend, line)
@@ -145,6 +167,7 @@ class ChatViewModel(
         super.onCleared()
         (suggester as? AutoCloseable)?.close()
         (summarizer as? AutoCloseable)?.close()
+        (replier as? AutoCloseable)?.close()
     }
 
     private fun append(author: Author, text: String) {
