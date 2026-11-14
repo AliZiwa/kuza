@@ -1,12 +1,18 @@
 package com.kuza.app.presentation
 
 import com.kuza.app.domain.Author
+import com.kuza.app.domain.Message
+import com.kuza.app.domain.ModelBacked
+import com.kuza.app.domain.ModelStatus
+import com.kuza.app.domain.Replier
 import com.kuza.app.domain.ScriptedFriend
 import com.kuza.app.domain.Suggester
 import com.kuza.app.domain.Summarizer
 import com.kuza.app.domain.Summary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -33,8 +39,24 @@ class ChatViewModelTest {
     /** Week 3: a summarizer that counts lines, so the ViewModel plumbing is visible without a model. */
     private val counter = Summarizer { transcript -> Summary.Bullets(listOf("${transcript.size} lines")) }
 
-    private fun viewModel() = ChatViewModel(
-        replier = ScriptedFriend(lines = listOf("eh")),
+    /**
+     * Week 4: a friend that claims a model. It flips to Ready when woken and answers "ready" after
+     * that, so the plumbing between [ModelBacked.status], warmUp and ChatState is visible.
+     */
+    private class FakeModelFriend : Replier, ModelBacked {
+        private val _status = MutableStateFlow<ModelStatus>(ModelStatus.Loading)
+        override val status: StateFlow<ModelStatus> = _status
+        var warmUps = 0
+        override suspend fun warmUp() {
+            warmUps++
+            _status.value = ModelStatus.Ready("fake.litertlm", loadMs = 7)
+        }
+        override suspend fun reply(transcript: List<Message>): String? =
+            if (_status.value is ModelStatus.Ready) "ready" else null
+    }
+
+    private fun viewModel(replier: Replier = ScriptedFriend(lines = listOf("eh"))) = ChatViewModel(
+        replier = replier,
         suggester = echo,
         summarizer = counter,
         typingBeatMs = 0,
@@ -76,6 +98,26 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertEquals(Summary.Bullets(listOf("2 lines")), vm.state.value.summary)
         assertTrue(!vm.state.value.summarizing)
+    }
+
+    @Test
+    fun `a scripted friend leaves the model line empty`() = runTest(dispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals(null, vm.state.value.model)
+    }
+
+    @Test
+    fun `a model-backed friend is woken once and its status lands in state`() = runTest(dispatcher) {
+        val friend = FakeModelFriend()
+        val vm = viewModel(replier = friend)
+        advanceUntilIdle()
+        assertEquals(1, friend.warmUps)
+        assertEquals(ModelStatus.Ready("fake.litertlm", loadMs = 7), vm.state.value.model)
+        vm.onIntent(ChatIntent.DraftChanged("hello"))
+        vm.onIntent(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals("ready", vm.state.value.messages.last().text)
     }
 
     @Test

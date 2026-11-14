@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kuza.app.domain.Author
 import com.kuza.app.domain.Message
+import com.kuza.app.domain.ModelStatus
 import com.kuza.app.domain.Summary
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,6 +64,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
         modifier = Modifier.imePadding(),
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            // Week 4: one quiet line about the friend's brain. It is the only part of the screen that
+            // learned a model exists, and it learned it from the state, not from the Replier.
+            state.model?.let { ModelLine(it) }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -116,6 +120,22 @@ private fun Bubble(message: Message) {
             )
         }
     }
+}
+
+@Composable
+private fun ModelLine(status: ModelStatus) {
+    val text = when (status) {
+        ModelStatus.NotInstalled -> "No model on this phone. The friend is reading from a script."
+        ModelStatus.Loading -> "Waking up Gemma 4 E2B. The first reply waits for this."
+        is ModelStatus.Ready -> "${status.modelName} on CPU, loaded in ${status.loadMs / 1000.0} s."
+        is ModelStatus.Failed -> "The model would not load: ${status.reason}. The script is answering."
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 @Composable

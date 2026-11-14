@@ -13,6 +13,10 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1"
+
+        // Week 4: LiteRT-LM ships native code for these two ABIs only. A 32-bit phone would install
+        // the APK and crash on the first reply; better that it cannot install it at all.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     buildTypes {
@@ -45,6 +49,9 @@ dependencies {
     // Week 3: the first language model. Gemini Nano is not in the APK; AICore owns it.
     implementation(libs.mlkit.genai.summarization)
     implementation(libs.kotlinx.coroutines.guava)
+
+    // Week 4: the friend becomes a model. Gemma 4 E2B on LiteRT-LM, CPU backend, model file not in the APK.
+    implementation(libs.litertlm.android)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
