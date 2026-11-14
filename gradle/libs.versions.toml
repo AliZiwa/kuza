@@ -11,6 +11,9 @@ coroutines = "1.11.0"
 junit = "4.13.2"
 # Week 2: ML Kit Smart Reply, bundled model (about 5.7 MB), last updated to 17.0.4 in Aug 2024.
 mlkitSmartReply = "17.0.4"
+# Week 3: ML Kit GenAI Summarization (Gemini Nano via AICore). Beta, no SLA. Unchanged since its
+# first release; the Oct 26, 2026 ML Kit release notes still list 1.0.0-beta1.
+mlkitGenaiSummarization = "1.0.0-beta1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -30,6 +33,9 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "coroutines" }
 
 mlkit-smart-reply = { group = "com.google.mlkit", name = "smart-reply", version.ref = "mlkitSmartReply" }
+# Week 3: the GenAI APIs return Guava ListenableFuture, so we also need ListenableFuture.await().
+mlkit-genai-summarization = { group = "com.google.mlkit", name = "genai-summarization", version.ref = "mlkitGenaiSummarization" }
+kotlinx-coroutines-guava = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-guava", version.ref = "coroutines" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

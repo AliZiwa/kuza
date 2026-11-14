@@ -1,6 +1,7 @@
 package com.kuza.app.presentation
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -9,7 +10,11 @@ import com.kuza.app.domain.Message
 import com.kuza.app.domain.Replier
 import com.kuza.app.domain.ScriptedFriend
 import com.kuza.app.domain.NoSuggestions
+import com.kuza.app.domain.NoSummary
 import com.kuza.app.domain.Suggester
+import com.kuza.app.domain.Summarizer
+import com.kuza.app.domain.Summary
+import com.kuza.app.ml.GeminiNanoSummarizer
 import com.kuza.app.ml.SmartReplySuggester
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +31,10 @@ data class ChatState(
     val friendTyping: Boolean = false,
     /** Week 2: short replies you could tap instead of typing. Empty means no chips. */
     val suggestions: List<String> = emptyList(),
+    /** Week 3: the thread, summarized by a model, or the reason it was not. Null means no card. */
+    val summary: Summary? = null,
+    /** Week 3: a summary is being fetched or computed. The button is disabled meanwhile. */
+    val summarizing: Boolean = false,
 )
 
 sealed interface ChatIntent {
@@ -33,6 +42,10 @@ sealed interface ChatIntent {
     data object Send : ChatIntent
     /** Week 2: a chip was tapped. The text is sent as if you had typed it. */
     data class PickSuggestion(val text: String) : ChatIntent
+    /** Week 3: the user asked what the thread was about. */
+    data object Summarize : ChatIntent
+    /** Week 3: the summary card was dismissed. */
+    data object DismissSummary : ChatIntent
 }
 
 /**
@@ -43,15 +56,24 @@ sealed interface ChatIntent {
 class ChatViewModel(
     private val replier: Replier = ScriptedFriend(),
     private val suggester: Suggester = NoSuggestions,
+    private val summarizer: Summarizer = NoSummary,
     private val typingBeatMs: Long = 900,
     private val clock: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     companion object {
+        // Week 1: the friend reads from a script. This is the only line that changes in week 4.
+        // Week 2: the phone suggests your side of the chat with ML Kit Smart Reply.
+        // Week 3: Gemini Nano, borrowed from AICore, summarizes the thread. The friend is still unchanged.
         val Factory = viewModelFactory {
             initializer {
-                ChatViewModel(replier = ScriptedFriend(), suggester = SmartReplySuggester())
+                val app = checkNotNull(this[APPLICATION_KEY])
+                ChatViewModel(
+                    replier = ScriptedFriend(),
+                    suggester = SmartReplySuggester(),
+                    summarizer = GeminiNanoSummarizer(app),
+                )
             }
         }
     }
@@ -61,6 +83,7 @@ class ChatViewModel(
 
     private var replyJob: Job? = null
     private var suggestJob: Job? = null
+    private var summaryJob: Job? = null
     private var nextId = 1L
 
     fun onIntent(intent: ChatIntent) {
@@ -68,6 +91,8 @@ class ChatViewModel(
             is ChatIntent.DraftChanged -> _state.update { it.copy(draft = intent.text) }
             ChatIntent.Send -> send(_state.value.draft)
             is ChatIntent.PickSuggestion -> send(intent.text)
+            ChatIntent.Summarize -> summarize()
+            ChatIntent.DismissSummary -> _state.update { it.copy(summary = null) }
         }
     }
 
@@ -102,9 +127,24 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Week 3: ask the summarizer to read the whole thread. One at a time: a second tap while the
+     * first is running is ignored, because the model behind it is shared and metered.
+     */
+    private fun summarize() {
+        if (_state.value.summarizing) return
+        summaryJob?.cancel()
+        summaryJob = viewModelScope.launch(io) {
+            _state.update { it.copy(summarizing = true) }
+            val summary = summarizer.summarize(_state.value.messages)
+            _state.update { it.copy(summarizing = false, summary = summary) }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         (suggester as? AutoCloseable)?.close()
+        (summarizer as? AutoCloseable)?.close()
     }
 
     private fun append(author: Author, text: String) {

@@ -11,8 +11,7 @@ import com.kuza.app.presentation.KuzaTheme
 
 class MainActivity : ComponentActivity() {
 
-    // Week 1: the friend reads from a script. This is the only line that changes in week 4.
-    // Week 2: the phone suggests your side of the chat with ML Kit Smart Reply. The friend is unchanged.
+    // The wiring lives in ChatViewModel.Factory; each week's comment there says what changed.
     private val viewModel: ChatViewModel by viewModels {
         ChatViewModel.Factory
     }

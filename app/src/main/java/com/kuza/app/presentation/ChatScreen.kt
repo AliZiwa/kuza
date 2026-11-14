@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kuza.app.domain.Author
 import com.kuza.app.domain.Message
+import com.kuza.app.domain.Summary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,7 +48,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Kuza") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Kuza") },
+                actions = {
+                    // Week 3: one tap asks a language model what the thread was about.
+                    TextButton(
+                        onClick = { viewModel.onIntent(ChatIntent.Summarize) },
+                        enabled = !state.summarizing,
+                    ) { Text(if (state.summarizing) "Reading..." else "Summarize") }
+                },
+            )
+        },
         modifier = Modifier.imePadding(),
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -58,6 +71,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
             ) {
                 items(state.messages, key = { it.id }) { Bubble(it) }
                 if (state.friendTyping) item(key = "typing") { TypingBubble() }
+            }
+            // Week 3: the summary card sits above the chips. Every outcome has words; none is a spinner.
+            state.summary?.let { summary ->
+                SummaryCard(summary, onDismiss = { viewModel.onIntent(ChatIntent.DismissSummary) })
             }
             // Week 2: chips sit between the thread and the keyboard, where a thumb already is.
             if (state.suggestions.isNotEmpty()) {
@@ -109,6 +126,29 @@ private fun TypingBubble() {
                 .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) { Text("...", style = MaterialTheme.typography.bodyLarge) }
+    }
+}
+
+@Composable
+private fun SummaryCard(summary: Summary, onDismiss: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            when (summary) {
+                is Summary.Bullets -> summary.lines.forEach { line ->
+                    Text("\u2022 $line", style = MaterialTheme.typography.bodyMedium)
+                }
+                Summary.TooShort -> Text("Say a few more things first.")
+                Summary.NotOnThisPhone -> Text("Gemini Nano is not available on this phone.")
+                is Summary.Downloading -> Text(
+                    if (summary.bytes > 0) "Fetching the model (${summary.bytes / 1_000_000} MB). Tap again when it lands."
+                    else "The model is still downloading. Tap again in a moment.",
+                )
+                is Summary.Failed -> Text("The model declined: ${summary.reason}.")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Dismiss") }
+            }
+        }
     }
 }
 
