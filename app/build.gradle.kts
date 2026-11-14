@@ -42,6 +42,10 @@ dependencies {
     implementation(libs.mlkit.smart.reply)
     implementation(libs.kotlinx.coroutines.play.services)
 
+    // Week 3: the first language model. Gemini Nano is not in the APK; AICore owns it.
+    implementation(libs.mlkit.genai.summarization)
+    implementation(libs.kotlinx.coroutines.guava)
+
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
