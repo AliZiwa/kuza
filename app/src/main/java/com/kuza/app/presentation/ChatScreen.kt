@@ -113,11 +113,22 @@ private fun Bubble(message: Message) {
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Text(
-                message.text,
-                color = if (mine) colors.onPrimary else colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            Column {
+                Text(
+                    message.text,
+                    color = if (mine) colors.onPrimary else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                // Week 5: how the friend meant it, in one small word, only when the friend said.
+                message.mood?.let { mood ->
+                    Text(
+                        mood.name.lowercase(),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
         }
     }
 }

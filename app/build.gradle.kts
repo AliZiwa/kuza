@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    // Week 5: typed JSON out of the model, parsed by generated serializers, no reflection.
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -52,6 +54,9 @@ dependencies {
 
     // Week 4: the friend becomes a model. Gemma 4 E2B on LiteRT-LM, CPU backend, model file not in the APK.
     implementation(libs.litertlm.android)
+
+    // Week 5: structured output. The decoder holds the model to ReplyShape.SCHEMA; this parses what comes out.
+    implementation(libs.kotlinx.serialization.json)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

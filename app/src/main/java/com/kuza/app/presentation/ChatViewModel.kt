@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kuza.app.domain.Author
+import com.kuza.app.domain.Intent
 import com.kuza.app.domain.Message
+import com.kuza.app.domain.Mood
 import com.kuza.app.domain.ModelBacked
 import com.kuza.app.domain.ModelStatus
 import com.kuza.app.domain.Replier
@@ -75,6 +77,8 @@ class ChatViewModel(
         // Week 3: Gemini Nano, borrowed from AICore, summarizes the thread. The friend is still unchanged.
         // Week 4: the friend is Gemma 4 E2B on LiteRT-LM. The script stays as the fallback when the
         // model file is not on the phone. This is the one line that changed.
+        // Week 5: nothing changed here. The friend now answers in typed JSON (mood, intent) behind the
+        // same seam; the wiring did not need to know.
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
@@ -129,13 +133,16 @@ class ChatViewModel(
             // Week 4: the beat is a floor, not a surcharge. A scripted friend answers in zero time and
             // still looks like it typed; a model that took three seconds is not made to wait a fourth.
             val started = clock()
-            val line = replier.reply(_state.value.messages)
+            // Week 5: the typed line. A script answers with nothing attached; a model says how it meant it.
+            val reply = replier.replyTyped(_state.value.messages)
             val remaining = typingBeatMs - (clock() - started)
             if (remaining > 0) delay(remaining)
             _state.update { it.copy(friendTyping = false) }
-            if (line != null) {
-                append(Author.Friend, line)
-                suggest()
+            if (reply != null) {
+                append(Author.Friend, reply.text, reply.mood, reply.intent)
+                // Week 5: chips are for lines that want an answer. When the friend only answered, or
+                // said goodbye, there is nothing to answer, so no chips. When nobody said, week 2 rules.
+                if (reply.intent == null || reply.intent.wantsAnswer) suggest()
             }
         }
     }
@@ -170,8 +177,8 @@ class ChatViewModel(
         (replier as? AutoCloseable)?.close()
     }
 
-    private fun append(author: Author, text: String) {
-        val message = Message(id = nextId++, author = author, text = text, sentAt = clock())
+    private fun append(author: Author, text: String, mood: Mood? = null, intent: Intent? = null) {
+        val message = Message(id = nextId++, author = author, text = text, sentAt = clock(), mood = mood, intent = intent)
         _state.update { it.copy(messages = it.messages + message) }
     }
 }

@@ -1,7 +1,10 @@
 package com.kuza.app.presentation
 
 import com.kuza.app.domain.Author
+import com.kuza.app.domain.Intent
 import com.kuza.app.domain.Message
+import com.kuza.app.domain.Mood
+import com.kuza.app.domain.Reply
 import com.kuza.app.domain.ModelBacked
 import com.kuza.app.domain.ModelStatus
 import com.kuza.app.domain.Replier
@@ -53,6 +56,13 @@ class ChatViewModelTest {
         }
         override suspend fun reply(transcript: List<Message>): String? =
             if (_status.value is ModelStatus.Ready) "ready" else null
+    }
+
+    /** Week 5: a friend that says how it meant each line, with no model behind it. */
+    private class TypedFriend(private val replies: List<Reply>) : Replier {
+        private var turn = 0
+        override suspend fun reply(transcript: List<Message>): String? = replyTyped(transcript)?.text
+        override suspend fun replyTyped(transcript: List<Message>): Reply? = replies[turn++ % replies.size]
     }
 
     private fun viewModel(replier: Replier = ScriptedFriend(lines = listOf("eh"))) = ChatViewModel(
@@ -127,5 +137,48 @@ class ChatViewModelTest {
         advanceUntilIdle()
         vm.onIntent(ChatIntent.DismissSummary)
         assertEquals(null, vm.state.value.summary)
+    }
+
+    @Test
+    fun `a typed friend's mood and intent land on the message`() = runTest(dispatcher) {
+        val vm = viewModel(replier = TypedFriend(listOf(Reply("Again?", Mood.Teasing, Intent.Question))))
+        vm.onIntent(ChatIntent.DraftChanged("I lost the keys"))
+        vm.onIntent(ChatIntent.Send)
+        advanceUntilIdle()
+        val line = vm.state.value.messages.last()
+        assertEquals(Author.Friend, line.author)
+        assertEquals(Mood.Teasing, line.mood)
+        assertEquals(Intent.Question, line.intent)
+        // Your own line carries nothing.
+        assertEquals(null, vm.state.value.messages.first().mood)
+    }
+
+    @Test
+    fun `chips appear for a question and stay away after an answer or a farewell`() = runTest(dispatcher) {
+        val vm = viewModel(
+            replier = TypedFriend(
+                listOf(
+                    Reply("Send me the details?", Mood.Curious, Intent.Question),
+                    Reply("Okay, I will look.", Mood.Warm, Intent.Answer),
+                    Reply("Night.", Mood.Tired, Intent.Farewell),
+                ),
+            ),
+        )
+        for (expected in listOf(true, false, false)) {
+            vm.onIntent(ChatIntent.DraftChanged("hello"))
+            vm.onIntent(ChatIntent.Send)
+            advanceUntilIdle()
+            assertEquals(expected, vm.state.value.suggestions.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `a plain friend still gets chips, because nobody said otherwise`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.onIntent(ChatIntent.DraftChanged("hello"))
+        vm.onIntent(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals(null, vm.state.value.messages.last().intent)
+        assertTrue(vm.state.value.suggestions.isNotEmpty())
     }
 }
