@@ -7,13 +7,16 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.kuza.app.domain.Message
 import com.kuza.app.domain.ModelBacked
 import com.kuza.app.domain.ModelStatus
 import com.kuza.app.domain.Replier
+import com.kuza.app.domain.Reply
 import com.kuza.app.domain.ReplyRules
+import com.kuza.app.domain.ReplyShape
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -41,6 +44,14 @@ import java.util.concurrent.Executors
  * (the runtime is not thread safe); every reply is its own short conversation, prefilled with the
  * window [ReplyRules.prompt] allows; and if the model file is missing, [fallback] answers and
  * [status] says so. The app keeps working on every phone. It just does not keep thinking.
+ *
+ * Week 5: the line comes back as JSON with a mood and an intent, and the shape is enforced while the
+ * model samples, not checked afterwards: `enableResponseFormat = true` on the conversation turns on
+ * LiteRT-LM's constrained decoder (LLGuidance), and `ResponseFormat.json(ReplyShape.SCHEMA)` on the
+ * message masks every token to the schema. This has been in the Kotlin artifact since 0.18.0
+ * (Oct 2026) and is not yet in the Kotlin getting-started docs; we read it in the 0.19.0 sources.
+ * [ReplyShape.parse] still stands at the exit, because the fallback and the token cap do not go
+ * through the grammar.
  */
 class GemmaFriend(
     context: Context,
@@ -70,27 +81,37 @@ class GemmaFriend(
         withContext(inference) { lock.withLock { if (engine == null) load() } }
     }
 
-    override suspend fun reply(transcript: List<Message>): String? {
+    /** The plain seam from week 1: the typed line with the shape dropped. */
+    override suspend fun reply(transcript: List<Message>): String? = replyTyped(transcript)?.text
+
+    override suspend fun replyTyped(transcript: List<Message>): Reply? {
         val prompt = ReplyRules.prompt(transcript) ?: return null
-        if (!modelFile.isFile) return fallback.reply(transcript)
+        if (!modelFile.isFile) return fallback.replyTyped(transcript)
 
         return withContext(inference) {
             lock.withLock {
-                val active = engine ?: load() ?: return@withLock fallback.reply(transcript)
+                val active = engine ?: load() ?: return@withLock fallback.replyTyped(transcript)
                 val conversation = active.createConversation(
                     ConversationConfig(
-                        systemInstruction = Contents.of(ReplyRules.SYSTEM),
+                        systemInstruction = Contents.of(ReplyRules.SYSTEM + " " + ReplyShape.SYSTEM),
                         samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.8),
-                        maxOutputToken = ReplyRules.MAX_OUTPUT_TOKENS,
+                        maxOutputToken = ReplyShape.MAX_OUTPUT_TOKENS,
                         // Gemma 4 can think before it speaks. A friend in a chat does not get to.
                         thinkingConfig = ThinkingConfig(enableThinking = false),
+                        // Week 5: wake the constrained decoder for this conversation. Without this line,
+                        // passing a responseFormat below throws IllegalArgumentException.
+                        enableResponseFormat = true,
                     ),
                 )
                 try {
                     val raw = StringBuilder()
-                    // The Flow carries chunks; each Message's toString() is its text.
-                    conversation.sendMessageAsync(prompt).collect { chunk -> raw.append(chunk.toString()) }
-                    ReplyRules.clean(raw.toString())
+                    // The Flow carries chunks; each Message's toString() is its text. With the schema
+                    // attached, the chunks add up to one JSON object and nothing else.
+                    conversation.sendMessageAsync(
+                        prompt,
+                        responseFormat = ResponseFormat.json(ReplyShape.SCHEMA),
+                    ).collect { chunk -> raw.append(chunk.toString()) }
+                    ReplyShape.parse(raw.toString())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

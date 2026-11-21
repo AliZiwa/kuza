@@ -162,3 +162,53 @@ was compiled and run against Kotlin 2.0.21 here, the rest is on Ali's machine be
 ```bash
 ./gradlew :app:testDebugUnitTest     # ReplyRulesTest, ChatViewModelTest, and the earlier weeks
 ```
+
+## Week 5: the friend answers in a shape
+
+The friend's line comes back as one JSON object with three keys, `text`, `mood` and `intent`, and
+the last two are closed enums: four moods (`warm`, `teasing`, `curious`, `tired`) and four intents
+(`answer`, `question`, `suggestion`, `farewell`). The shape is enforced while the model samples, not
+checked afterwards: LiteRT-LM's constrained decoder (LLGuidance underneath) masks every token to a
+JSON Schema. Then the app checks it anyway, strictly, at the exit.
+
+```
+app/src/main/java/com/kuza/app
+├── domain/
+│   ├── Models.kt                   Message carries mood and intent; Replier gains replyTyped with a default
+│   └── ReplyShape.kt               Mood, Intent, Reply, the JSON Schema, and the strict parser (the gate)
+├── ml/
+│   └── GemmaFriend.kt              enableResponseFormat on the conversation, ResponseFormat.json on the message
+└── presentation/
+    ├── ChatViewModel.kt            calls replyTyped; chips only when the intent wants an answer
+    └── ChatScreen.kt               one small mood word under the friend's bubble
+```
+
+What changed in the build: the `org.jetbrains.kotlin.plugin.serialization` compiler plugin (same
+version as Kotlin, 2.4.20) and `org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0` (released
+Nov 10, 2026). No new runtime: `ResponseFormat` and `ConversationConfig.enableResponseFormat` have
+been in `litertlm-android` since 0.18.0 (Oct 5, 2026) and are in the 0.19.0 we already depend on.
+They are not in the Kotlin getting-started docs as of their Oct 6 update; we read them in the
+`v0.19.0` sources (`kotlin/java/com/google/ai/edge/litertlm/ResponseFormat.kt`, `Conversation.kt`),
+and the JNI confirms it maps to LLGuidance's JSON Schema constraint. GitHub issue #1662 on the
+LiteRT-LM repo is people asking for the feature that is already in the jar.
+
+Device requirements: the same as week 4. The constraint runs on the CPU alongside sampling; we did
+not measure its cost per token and will not claim a number we have not seen. The output cap moved
+from 48 to 72 tokens because the envelope around the line costs about 20 tokens; a cap sized to the
+sentence cuts the JSON mid-string and the gate throws the whole reply away.
+
+Two things the schema cannot do, which is why the parser is strict: the fallback script does not go
+through the grammar (it answers with no mood and no intent, and the app treats "nobody said" as
+week 2 behaviour: chips as before), and a reply cut off at the token cap is not JSON at all. Unknown
+keys, unknown enum values, missing keys and wrong case all return null, and the friend stays quiet.
+
+Honest notes: the week's code was written without an Android toolchain on the machine that wrote it.
+`Models.kt`, `ReplyRules.kt` and `ReplyShape.kt` were type-checked here with kotlinc 2.4.20 against
+stub annotations; `ReplyShapeTest` needs the real serialization runtime and runs on Ali's machine,
+along with the constrained decoder itself, which can only be seen on a phone. If Gradle complains
+about the serialization plugin under AGP 9's built-in Kotlin, the plugin version must match the
+Kotlin version in `libs.versions.toml`, which it does.
+
+```bash
+./gradlew :app:testDebugUnitTest     # ReplyShapeTest, ChatViewModelTest, and the earlier weeks
+```

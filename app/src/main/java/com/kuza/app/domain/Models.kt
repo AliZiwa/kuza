@@ -8,6 +8,10 @@ data class Message(
     val author: Author,
     val text: String,
     val sentAt: Long,
+    /** Week 5: how the friend meant it, when the friend said. Null for your lines and for a script that did not say. */
+    val mood: Mood? = null,
+    /** Week 5: what the friend was doing with the line. Null means nobody said, so the app assumes nothing. */
+    val intent: Intent? = null,
 )
 
 /**
@@ -18,4 +22,11 @@ data class Message(
 fun interface Replier {
     /** Returns the friend's next line, or null to stay quiet. */
     suspend fun reply(transcript: List<Message>): String?
+
+    /**
+     * Week 5: the same line with its mood and intent attached. The default wraps the plain line
+     * with nothing attached, so a [Replier] that only knows how to talk (the script from week 1)
+     * does not have to learn anything. A model that can say how it meant a thing overrides this.
+     */
+    suspend fun replyTyped(transcript: List<Message>): Reply? = reply(transcript)?.let { Reply(it) }
 }
