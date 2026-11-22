@@ -84,11 +84,16 @@ object ReplyShape {
     private data class Envelope(val text: String, val mood: Mood, val intent: Intent)
 
     /**
-     * What the screen may use: a [Reply] whose text passed [ReplyRules.clean] and whose mood and
+     * What the screen may use: a [Reply] whose text passed [ReplyCleaner.clean] and whose mood and
      * intent are in the closed sets, or null. Null means the model said something the app did not
      * agree to show, and the friend stays quiet rather than posting a stranger's handwriting.
+     * [transcript] lets the cleaner catch an echo; [report] hears what was fixed or why it was refused.
      */
-    fun parse(raw: String): Reply? {
+    fun parse(
+        raw: String,
+        transcript: List<Message> = emptyList(),
+        report: (ReplyCleaner.Cleaned) -> Unit = {},
+    ): Reply? {
         val envelope = try {
             json.decodeFromString(Envelope.serializer(), raw.trim())
         } catch (e: SerializationException) {
@@ -96,7 +101,9 @@ object ReplyShape {
         } catch (e: IllegalArgumentException) {
             return null
         }
-        val text = ReplyRules.clean(envelope.text) ?: return null
-        return Reply(text, envelope.mood, envelope.intent)
+        // Week 6: the grammar vouched for the envelope. Nobody has vouched for what is inside the string.
+        val cleaned = ReplyCleaner.clean(envelope.text, transcript).also(report)
+        val line = cleaned as? ReplyCleaner.Cleaned.Line ?: return null
+        return Reply(line.text, envelope.mood, envelope.intent)
     }
 }

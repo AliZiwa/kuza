@@ -15,6 +15,7 @@ import com.kuza.app.domain.ModelBacked
 import com.kuza.app.domain.ModelStatus
 import com.kuza.app.domain.Replier
 import com.kuza.app.domain.Reply
+import com.kuza.app.domain.ReplyCleaner
 import com.kuza.app.domain.ReplyRules
 import com.kuza.app.domain.ReplyShape
 import kotlinx.coroutines.CancellationException
@@ -52,6 +53,9 @@ import java.util.concurrent.Executors
  * (Oct 2026) and is not yet in the Kotlin getting-started docs; we read it in the 0.19.0 sources.
  * [ReplyShape.parse] still stands at the exit, because the fallback and the token cap do not go
  * through the grammar.
+ *
+ * Week 6: what is inside the `text` string goes through [ReplyCleaner], with the transcript, before it
+ * is shown. The grammar constrains the envelope. It has no opinion about the letter.
  */
 class GemmaFriend(
     context: Context,
@@ -111,7 +115,14 @@ class GemmaFriend(
                         prompt,
                         responseFormat = ResponseFormat.json(ReplyShape.SCHEMA),
                     ).collect { chunk -> raw.append(chunk.toString()) }
-                    ReplyShape.parse(raw.toString())
+                    // Week 6: the cleaner reads the transcript to catch an echo, and tells the log which
+                    // rules fired. Rule names only. The reply itself never goes to logcat.
+                    ReplyShape.parse(raw.toString(), transcript) { cleaned ->
+                        when (cleaned) {
+                            is ReplyCleaner.Cleaned.Rejected -> Log.i(TAG, "reply refused: ${cleaned.reason} after ${cleaned.fixes}")
+                            is ReplyCleaner.Cleaned.Line -> if (cleaned.fixes.isNotEmpty()) Log.i(TAG, "reply repaired: ${cleaned.fixes}")
+                        }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

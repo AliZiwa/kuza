@@ -212,3 +212,65 @@ Kotlin version in `libs.versions.toml`, which it does.
 ```bash
 ./gradlew :app:testDebugUnitTest     # ReplyShapeTest, ChatViewModelTest, and the earlier weeks
 ```
+
+## Week 6: the friend washes before he speaks
+
+Reply hygiene. Week 5 held the model to a JSON shape while it sampled. The shape says
+`"text": { "type": "string" }`, and a string can hold anything: a role label, a stage direction, an
+emoji, your own sentence handed back, one word forty times. `ReplyCleaner` is the one place that
+names each of those and deals with it, in a fixed order, before a line reaches the screen.
+
+```
+app/src/main/java/com/kuza/app
+├── domain/
+│   ├── ReplyCleaner.kt             nine repairs (Fix) and two refusals (Rejection), both closed enums
+│   ├── ReplyRules.kt               clean() is now a door onto ReplyCleaner; the regex that lived here is gone
+│   └── ReplyShape.kt               parse() takes the transcript and an optional report callback
+└── ml/
+    └── GemmaFriend.kt              passes the transcript in; logs which rules fired, never the reply
+```
+
+What it repairs (the line is still shown): `Thought` (a `<|channel>thought ... <channel|>` block),
+`ControlToken` (`<turn|>`, `<|turn>`, and the Gemma 3 spellings `<end_of_turn>` / `<start_of_turn>`),
+`Label` ("Friend:"), `Preamble` ("Sure, here is a reply:"), `SecondSpeaker` (the model writes your
+next line too), `StageDirection` (`*laughs*` at either end), `Emoji`, `Loop` (the same one to three
+words four times running, or a single token over 30 characters), `Length` (160 characters, cut at
+a sentence end). What it refuses (the friend stays quiet): `Empty`, and `Echo` (your last line or
+the friend's own last line handed back, compared on letters and digits, 12 or more of them).
+
+What changed in the build: nothing. No new dependency, no version bump. The Gemma 4 marker
+spellings were checked against Google's "Gemma 4 Prompt Formatting" page on Nov 22, 2026 (that page
+now carries a deprecation banner pointing to gemma.ai; the tokens are a property of the model file
+and do not change under us). The newest `litertlm-android` we could confirm is still 0.19.0.
+
+Device requirements: the same as week 4. The cleaner itself needs no device and no model.
+
+Two bugs this week found in our own code, both on paper:
+
+- The week 4 gate took the first non-empty line. For "Here is Friend's next line:" followed by the
+  line, that is the announcement, so it would have posted the announcement and thrown the reply
+  away. Announcements are now stripped from every line before one is chosen.
+- The first draft of the cleaner trimmed asterisks off the ends of the line before the rule that
+  reads `*laughs*` could see them, and posted "laughs You are not serious. shakes head". Order is
+  the feature. `ReplyCleanerTest` caught it.
+
+One week 4 test changed: the run-on test fed `"word "` a hundred times, which is now, correctly, a
+loop. It feeds a hundred different words instead.
+
+What the cleaner does not do, on purpose: it does not touch `(laughs)` in parentheses, because
+people write in parentheses; it does not rewrite a dull line into a good one; and it does not
+judge sense. A clean line can still be wrong.
+
+Honest notes: written without an Android toolchain. `Models.kt`, `ReplyRules.kt`,
+`ReplyCleaner.kt`, `ReplyCleanerTest` and `ReplyRulesTest` were compiled here with kotlinc 2.4.20
+and all 27 tests were run against a stub of JUnit's `Test` and `Assert` (Maven Central was not
+reachable for the real jar). `ReplyShape.kt`, `ReplyShapeTest` and `GemmaFriend.kt` were not
+compiled here; they need the serialization runtime and the Android SDK, and are verified on Ali's
+machine. The rules are the failure classes small models are known for; they were not copied from
+banter-android's `ReplyCleaner`, which this session could not read, so reconcile the two by hand.
+Which of the nine rules actually fire on Gemma 4 E2B under the week 5 grammar is a thing only
+logcat on a phone can say: filter on `GemmaFriend` for "reply repaired" and "reply refused".
+
+```bash
+./gradlew :app:testDebugUnitTest     # ReplyCleanerTest (19), ReplyRulesTest, ReplyShapeTest, and the earlier weeks
+```

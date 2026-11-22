@@ -56,8 +56,6 @@ object ReplyRules {
         "warm, slightly dry line of at most 20 words. Plain text only: no lists, no emoji, no " +
         "quotation marks, no name labels, no explanations of what you are doing."
 
-    private val labels = Regex("""^\s*(friend|you|assistant|model)\s*:\s*""", RegexOption.IGNORE_CASE)
-
     /** The names the model reads, one line per message, oldest first. */
     fun name(author: Author): String = when (author) {
         Author.You -> "You"
@@ -89,17 +87,10 @@ object ReplyRules {
     }
 
     /**
-     * What the screen may show: the first non-empty line, without a role label or wrapping quotes,
-     * cut at [MAX_CHARS_OUT] on a sentence end if one exists. Null means the model said nothing
-     * usable, and the friend stays quiet rather than posting noise.
+     * What the screen may show: one clean line, or null when the model said nothing usable and the
+     * friend stays quiet rather than posting noise. Week 6: the five lines that used to live here
+     * grew into [ReplyCleaner]; this is the same door with a proper lock behind it.
      */
-    fun clean(raw: String): String? {
-        val line = raw.lineSequence()
-            .map { it.replace(labels, "").trim().trim('"', '“', '”', '*') }
-            .firstOrNull { it.isNotEmpty() } ?: return null
-        if (line.length <= MAX_CHARS_OUT) return line
-        val head = line.take(MAX_CHARS_OUT)
-        val end = head.lastIndexOfAny(charArrayOf('.', '!', '?'))
-        return if (end >= MAX_CHARS_OUT / 2) head.substring(0, end + 1) else head.trimEnd() + "..."
-    }
+    fun clean(raw: String, transcript: List<Message> = emptyList()): String? =
+        (ReplyCleaner.clean(raw, transcript) as? ReplyCleaner.Cleaned.Line)?.text
 }

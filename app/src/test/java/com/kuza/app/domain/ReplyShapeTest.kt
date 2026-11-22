@@ -57,6 +57,15 @@ class ReplyShapeTest {
     }
 
     @Test
+    fun `week 6, a valid envelope carrying your own line back is refused, and the reason is reported`() {
+        val chat = listOf(Message(1, Author.You, "I lost the keys again", sentAt = 1))
+        var heard: ReplyCleaner.Cleaned? = null
+        val reply = ReplyShape.parse("""{"text":"I lost the keys again!","mood":"warm","intent":"answer"}""", chat) { heard = it }
+        assertNull(reply)
+        assertEquals(ReplyCleaner.Rejection.Echo, (heard as ReplyCleaner.Cleaned.Rejected).reason)
+    }
+
+    @Test
     fun `the schema and the enums name the same values`() {
         for (mood in listOf("warm", "teasing", "curious", "tired")) assertTrue(ReplyShape.SCHEMA.contains("\"$mood\""))
         for (intent in listOf("answer", "question", "suggestion", "farewell")) assertTrue(ReplyShape.SCHEMA.contains("\"$intent\""))

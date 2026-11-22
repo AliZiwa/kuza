@@ -62,7 +62,8 @@ class ReplyRulesTest {
 
     @Test
     fun `clean cuts a run-on with an ellipsis when no sentence end fits`() {
-        val cleaned = ReplyRules.clean("word ".repeat(100))!!
+        // Week 6: distinct words. The same word a hundred times is now a loop, and is cut as one.
+        val cleaned = ReplyRules.clean((1..100).joinToString(" ") { "word$it" })!!
         assertTrue(cleaned.length <= ReplyRules.MAX_CHARS_OUT + 3)
         assertTrue(cleaned.endsWith("..."))
     }
