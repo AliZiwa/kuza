@@ -274,3 +274,98 @@ logcat on a phone can say: filter on `GemmaFriend` for "reply repaired" and "rep
 ```bash
 ./gradlew :app:testDebugUnitTest     # ReplyCleanerTest (19), ReplyRulesTest, ReplyShapeTest, and the earlier weeks
 ```
+
+## Week 7: the friend gets a name
+
+A character with a memory, run by a Koog agent. The friend is now somebody in particular (`Persona.Juma`,
+who runs a hardware shop and has an opinion about everything), he remembers the last dozen lines,
+and the thing that assembles his prompt and calls the model is `ai.koog:agents-core`, the JetBrains
+agent framework. Gemma 4 E2B on LiteRT-LM is still the model. The week 5 grammar, the week 5 gate
+and the week 6 cleaner are all still in the path, in that order.
+
+```
+app/src/main/java/com/kuza/app
+├── domain/
+│   ├── Persona.kt                  Persona (validated name, life, manner), Turn, Recall, PersonaRules
+│   ├── ReplyCleaner.kt             clean() takes the friend's own name: "Juma:" is a label too
+│   └── ReplyShape.kt               parse() passes that name through
+├── ml/
+│   ├── KoogFriend.kt               OnDevice provider, GemmaClient (our LLMClient), friendAgent, KoogFriend
+│   └── GemmaFriend.kt              the engine call moved into generate(system, prompt); replyTyped uses it
+└── presentation/
+    └── ChatViewModel.kt            one line in the factory: KoogFriend(GemmaFriend(app, fallback = ScriptedFriend()))
+```
+
+How a reply travels now: `PersonaRules.recall` cuts the memory from the transcript on the screen
+(11 earlier lines at most, 2,000 characters, the line being answered never trimmed). `friendAgent`
+is a Koog `AIAgent<Recall, String>` with the persona as its system prompt and a functional strategy
+that lays the remembered turns out as user and assistant messages and asks once. `GemmaClient`
+receives Koog's `Prompt`, flattens it into week 4's one-message shape with "Juma:" where "Friend:"
+used to be, and calls `GemmaFriend.generate`, where the constrained decoder lives. The raw JSON
+comes back through the agent to `ReplyShape.parse`, then `ReplyCleaner`.
+
+The ladder when things are missing: if the model is not `Ready`, `KoogFriend` steps down to
+`GemmaFriend.replyTyped` (week 6 as it was), and that steps down to the script from week 1.
+
+What changed in the build:
+
+- `ai.koog:agents-core:1.3.0`. Verified from the `1.3.0` tag on github.com/JetBrains/koog
+  (published 23 September 2026, the newest tag on Nov 27, 2026). Maven Central was not reachable
+  from the session that wrote this, so the coordinate is read from the repository's module layout
+  and docs, not from the index. The Android variant declares minSdk 23 and Java 17.
+- We depend on the core, not the `koog-agents` umbrella. The core still brings Ktor 3.3 (client
+  and server), Koog's OpenAI client, kotlinx-io and Jackson with it, by its own `build.gradle.kts`.
+  None of it runs. All of it is in the debug APK.
+- A `packaging { resources { excludes } }` block for the duplicate `META-INF` files those jars
+  carry. Koog's own Android demo excludes `META-INF/**` wholesale; we list names instead, because
+  kotlin-reflect (which LiteRT-LM uses) keeps its service files there.
+- `litertlm-android` stays at 0.19.0. A `v0.20.0` tag exists on github.com/google-ai-edge/LiteRT-LM;
+  we did not move to it this week because nothing here needs it and one moving part is enough.
+
+Why not Koog's own LiteRT client: Koog 1.3.0 has `ai.koog:prompt-executor-litert-client` (beta)
+with a `LiteRTLLMClient` and a ready `LiteRTLLModels.Gemma4E2B`. Its source at the 1.3.0 tag builds
+against `litertlm-android` 0.11.0, and the `ConversationConfig` it creates has a sampler, a system
+instruction, tools and initial messages. It has no `responseFormat`, no output token cap and no
+thinking switch. Using it would have removed the week 5 fence. `GemmaClient` is about forty lines
+and keeps it.
+
+What the agent is not, yet: it has no tools, no loop and no planner. It makes exactly one model
+call per run, and Koog builds a fresh context from the agent's config on every run, so it carries
+nothing from one reply to the next. The memory is what `PersonaRules.recall` hands it. Koog has a
+`ChatMemory` feature (in `agents-features-memory`) that would keep history for us; we did not use
+it, because it would remember what the model said, and the screen shows what the cleaner allowed.
+Two records of one conversation is one too many.
+
+Device requirements: the same as week 4 (arm64-v8a or x86_64, the 2.58 GB model file in the app's
+files directory, CPU backend). Koog adds no device requirement. It adds APK size in debug.
+
+Honest notes:
+
+- Nothing was compiled or run this week. Not the Kotlin, not the tests. Last week the pure domain
+  files were compiled in the session; this week the session was not permitted to run a compiler.
+  `PersonaRulesTest` (10 tests) was traced by hand against the code. Compile verification, and the
+  first real run, are on Ali's machine.
+- The first thing to check is the build itself: `./gradlew :app:assembleDebug`. If resource
+  merging names a duplicate `META-INF` file that is not in the excludes list, add it there. If it
+  reports duplicate classes, that is a dependency conflict between Koog's transitive jars and ours,
+  and the fix is an `exclude` on `libs.koog.agents.core`.
+- The release build (R8, `isMinifyEnabled = true`) is unverified with Koog on the classpath. Ktor
+  and the logging library may want `-dontwarn` rules in `app/proguard-rules.pro`. We did not guess them.
+- Every Koog signature used in `KoogFriend.kt` (`AIAgent(promptExecutor, llmModel, strategy, systemPrompt)`,
+  `functionalStrategy`, `appendPrompt`, `requestLLM`, `LLMClient`, `MultiLLMPromptExecutor`,
+  `Message.Assistant(content, metaInfo)`, `ResponseMetaInfo.create`) was read in the 1.3.0 sources,
+  not recalled.
+- Koog logs prompts at debug level through kotlin-logging (`ContextualPromptExecutor` logs
+  "Starting LLM call ... prompt: ..."). Week 6 promised the reply never goes to logcat. Whether
+  that debug level is ever enabled on Android by default we could not check here. Look once.
+- `Recall` hands the model the friend's cleaned lines as plain text and asks for JSON back. The
+  grammar forces the shape regardless, but a model that sees plain lines in its history may put less
+  care into `mood` and `intent`. Only a phone can say.
+- Whether Gemma 4 E2B actually signs a line "Juma:" is also a thing only logcat can say (filter
+  on `KoogFriend` for "reply repaired: [Label]"). The rule is there because the old one could not
+  have caught it, not because we watched it happen.
+
+```bash
+./gradlew :app:assembleDebug         # the one to run first this week
+./gradlew :app:testDebugUnitTest     # PersonaRulesTest (10) and the earlier weeks
+```

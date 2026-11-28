@@ -20,6 +20,7 @@ import com.kuza.app.domain.Summarizer
 import com.kuza.app.domain.Summary
 import com.kuza.app.ml.GeminiNanoSummarizer
 import com.kuza.app.ml.GemmaFriend
+import com.kuza.app.ml.KoogFriend
 import com.kuza.app.ml.SmartReplySuggester
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -79,11 +80,13 @@ class ChatViewModel(
         // model file is not on the phone. This is the one line that changed.
         // Week 5: nothing changed here. The friend now answers in typed JSON (mood, intent) behind the
         // same seam; the wiring did not need to know.
+        // Week 7: the friend is a Koog agent with a persona and a short memory. Gemma is still the
+        // model and the script is still the last rung; the agent stands in front of both. One line.
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 ChatViewModel(
-                    replier = GemmaFriend(app, fallback = ScriptedFriend()),
+                    replier = KoogFriend(GemmaFriend(app, fallback = ScriptedFriend())),
                     suggester = SmartReplySuggester(),
                     summarizer = GeminiNanoSummarizer(app),
                 )

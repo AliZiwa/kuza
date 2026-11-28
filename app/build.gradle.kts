@@ -31,6 +31,24 @@ android {
 
     buildFeatures { compose = true }
 
+    // Week 7: Koog's transitive jars (Ktor, Jackson, kotlinx-io) each carry their own licence and
+    // index files under META-INF, and the APK may hold only one of each name. This is the usual set.
+    // Koog's own Android demo excludes "META-INF/**" wholesale; we do not, because kotlin-reflect
+    // (which LiteRT-LM uses) finds its services there. If the build names another duplicate, add it here.
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/*.md",
+                "META-INF/io.netty.versions.properties",
+            )
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -57,6 +75,10 @@ dependencies {
 
     // Week 5: structured output. The decoder holds the model to ReplyShape.SCHEMA; this parses what comes out.
     implementation(libs.kotlinx.serialization.json)
+
+    // Week 7: the friend is a Koog agent. The model is still Gemma on LiteRT-LM; Koog drives it through
+    // our own LLMClient (see ml/KoogFriend.kt), not through Koog's beta LiteRT client.
+    implementation(libs.koog.agents.core)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

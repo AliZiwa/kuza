@@ -19,7 +19,7 @@ object ReplyCleaner {
         Thought,
         /** A chat template marker in the text: `<turn|>`, `<|turn>`, or Gemma 3's `<end_of_turn>`. */
         ControlToken,
-        /** "Friend:" or "Assistant:" in front of the line. */
+        /** "Friend:" or "Assistant:" in front of the line. Week 7: or the friend's own name. */
         Label,
         /** "Sure, here is a reply:" in front of the line, or on a line of its own above it. */
         Preamble,
@@ -95,10 +95,19 @@ object ReplyCleaner {
      * the first non-empty line of "Sure, here is a reply:\nEh, tell me more." is the announcement.
      * The echo check runs on the cleaned line, because a model echoes you with a label in front.
      * The length cut is last, so it is never spent on text that was going to be removed.
+     *
+     * Week 7: [speaker] is the friend's own name, when the friend has one. A model that has been
+     * told it is Juma, and has read a chat with "Juma:" in front of half the lines, signs its line
+     * "Juma:". The label rule knew three names (friend, assistant, model) and none of them was his.
      */
-    fun clean(raw: String, transcript: List<Message> = emptyList()): Cleaned {
+    fun clean(raw: String, transcript: List<Message> = emptyList(), speaker: String? = null): Cleaned {
         val fixes = LinkedHashSet<Fix>()
         fun <T> T.noting(fix: Fix, before: T): T = also { if (it != before) fixes += fix }
+
+        // The name is escaped, not trusted: it goes into a pattern, and a pattern is code.
+        val named = speaker?.trim()?.takeIf { it.isNotEmpty() }?.let { Regex.escape(it) }
+        val ownLabel = named?.let { Regex("""^\s*$it\s*:\s*""", RegexOption.IGNORE_CASE) }
+        val ownSecondTurn = named?.let { Regex("""(?<=[.!?…"”])\s+$it\s*:.*""") }
 
         // 1. The template. Thoughts out, then stop at the first marker that ends or starts a turn.
         var text = raw.replace(thought, "").replace(openThought, "").noting(Fix.Thought, raw)
@@ -111,14 +120,17 @@ object ReplyCleaner {
         var line = text.lineSequence()
             .map { it.trim() }
             .takeWhile { !yourTurn.containsMatchIn(it).also { yours -> if (yours) fixes += Fix.SecondSpeaker } }
-            .map { it.replace(label, "").noting(Fix.Label, it) }
+            .map { (ownLabel?.let { own -> it.replace(own, "") } ?: it).replace(label, "").noting(Fix.Label, it) }
             .map { it.replace(preamble, "").noting(Fix.Preamble, it) }
             .map { unwrap(it) }
             .firstOrNull { it.isNotEmpty() }
             ?: return Cleaned.Rejected(Rejection.Empty, fixes)
 
         // 3. One speaker.
-        line = unwrap(line.replace(secondSpeaker, "").noting(Fix.SecondSpeaker, line))
+        line = unwrap(
+            (ownSecondTurn?.let { own -> line.replace(own, "") } ?: line)
+                .replace(secondSpeaker, "").noting(Fix.SecondSpeaker, line),
+        )
 
         // 4. Stage directions at the edges go. Asterisks in the middle are emphasis: keep the word.
         line = line.replace(leadingDirection, "").replace(trailingDirection, "").noting(Fix.StageDirection, line)

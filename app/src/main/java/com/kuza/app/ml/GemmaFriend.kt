@@ -56,6 +56,10 @@ import java.util.concurrent.Executors
  *
  * Week 6: what is inside the `text` string goes through [ReplyCleaner], with the transcript, before it
  * is shown. The grammar constrains the envelope. It has no opinion about the letter.
+ *
+ * Week 7: the engine call moved into [generate], so that [KoogFriend]'s agent can own the prompt
+ * while this class keeps the model. [replyTyped] is unchanged in what it does, and is now the rung
+ * the agent steps down to when the model is not ready.
  */
 class GemmaFriend(
     context: Context,
@@ -90,14 +94,39 @@ class GemmaFriend(
 
     override suspend fun replyTyped(transcript: List<Message>): Reply? {
         val prompt = ReplyRules.prompt(transcript) ?: return null
-        if (!modelFile.isFile) return fallback.replyTyped(transcript)
+        val raw = try {
+            generate(ReplyRules.SYSTEM + " " + ReplyShape.SYSTEM, prompt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Gemma declined to reply", e)
+            return null
+        }
+        // No model on this phone, or one that would not load: the script answers, as in week 4.
+        if (raw == null) return fallback.replyTyped(transcript)
+        // Week 6: the cleaner reads the transcript to catch an echo, and tells the log which rules
+        // fired. Rule names only. The reply itself never goes to logcat.
+        return ReplyShape.parse(raw, transcript) { logCleaning(TAG, it) }
+    }
 
+    /**
+     * Week 7: one turn of the model, with the walls and nothing else. [system] says who the model is,
+     * [prompt] is the one message it reads, and what comes back is the raw JSON the week 5 grammar
+     * allowed, unparsed and uncleaned. Null means there is no model on this phone to ask (no file, or
+     * a load that failed); the caller decides who answers instead. A runtime failure throws.
+     *
+     * This is the seam inside the seam. Weeks 4 to 6 called the engine from [replyTyped] directly.
+     * An agent framework wants to own the prompt, so the engine now has a door of its own, and the
+     * constrained decoder, the token cap and the one-thread rule stay on this side of it.
+     */
+    suspend fun generate(system: String, prompt: String): String? {
+        if (!modelFile.isFile) return null
         return withContext(inference) {
             lock.withLock {
-                val active = engine ?: load() ?: return@withLock fallback.replyTyped(transcript)
+                val active = engine ?: load() ?: return@withLock null
                 val conversation = active.createConversation(
                     ConversationConfig(
-                        systemInstruction = Contents.of(ReplyRules.SYSTEM + " " + ReplyShape.SYSTEM),
+                        systemInstruction = Contents.of(system),
                         samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.8),
                         maxOutputToken = ReplyShape.MAX_OUTPUT_TOKENS,
                         // Gemma 4 can think before it speaks. A friend in a chat does not get to.
@@ -115,19 +144,7 @@ class GemmaFriend(
                         prompt,
                         responseFormat = ResponseFormat.json(ReplyShape.SCHEMA),
                     ).collect { chunk -> raw.append(chunk.toString()) }
-                    // Week 6: the cleaner reads the transcript to catch an echo, and tells the log which
-                    // rules fired. Rule names only. The reply itself never goes to logcat.
-                    ReplyShape.parse(raw.toString(), transcript) { cleaned ->
-                        when (cleaned) {
-                            is ReplyCleaner.Cleaned.Rejected -> Log.i(TAG, "reply refused: ${cleaned.reason} after ${cleaned.fixes}")
-                            is ReplyCleaner.Cleaned.Line -> if (cleaned.fixes.isNotEmpty()) Log.i(TAG, "reply repaired: ${cleaned.fixes}")
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Gemma declined to reply", e)
-                    null
+                    raw.toString()
                 } finally {
                     // Cancelled from the ViewModel or not, the native side must be told to stop.
                     runCatching { conversation.cancelProcess() }
@@ -187,5 +204,13 @@ class GemmaFriend(
 
         /** KV cache size. Gemma 4 can hold 128K; a chat window of 500 tokens does not need to pay for it. */
         const val CONTEXT_TOKENS = 1024
+    }
+}
+
+/** Week 6's log line, shared since week 7: which rules fired, never what was said. */
+internal fun logCleaning(tag: String, cleaned: ReplyCleaner.Cleaned) {
+    when (cleaned) {
+        is ReplyCleaner.Cleaned.Rejected -> Log.i(tag, "reply refused: ${cleaned.reason} after ${cleaned.fixes}")
+        is ReplyCleaner.Cleaned.Line -> if (cleaned.fixes.isNotEmpty()) Log.i(tag, "reply repaired: ${cleaned.fixes}")
     }
 }

@@ -88,10 +88,12 @@ object ReplyShape {
      * intent are in the closed sets, or null. Null means the model said something the app did not
      * agree to show, and the friend stays quiet rather than posting a stranger's handwriting.
      * [transcript] lets the cleaner catch an echo; [report] hears what was fixed or why it was refused.
+     * Week 7: [speaker] is the friend's own name, so the cleaner can catch a line signed with it.
      */
     fun parse(
         raw: String,
         transcript: List<Message> = emptyList(),
+        speaker: String? = null,
         report: (ReplyCleaner.Cleaned) -> Unit = {},
     ): Reply? {
         val envelope = try {
@@ -102,7 +104,7 @@ object ReplyShape {
             return null
         }
         // Week 6: the grammar vouched for the envelope. Nobody has vouched for what is inside the string.
-        val cleaned = ReplyCleaner.clean(envelope.text, transcript).also(report)
+        val cleaned = ReplyCleaner.clean(envelope.text, transcript, speaker).also(report)
         val line = cleaned as? ReplyCleaner.Cleaned.Line ?: return null
         return Reply(line.text, envelope.mood, envelope.intent)
     }
