@@ -369,3 +369,93 @@ Honest notes:
 ./gradlew :app:assembleDebug         # the one to run first this week
 ./gradlew :app:testDebugUnitTest     # PersonaRulesTest (10) and the earlier weeks
 ```
+
+## Week 8: the friend keeps a book
+
+Semantic memory, retrieval before reply. Week 7's friend remembers the last dozen lines and nothing
+else. This week your lines that fall out of that window are embedded with EmbeddingGemma 2 and kept
+in a small in-memory index. Before every reply, the line you just sent is embedded too, compared
+with the old ones, and at most two that clear a similarity floor are handed to the agent with the
+window. Gemma 4 E2B is still the one who talks. The grammar, the gate and the cleaner are untouched.
+
+```
+app/src/main/java/com/kuza/app
+├── domain/
+│   ├── Memory.kt                   EmbedTask (closed enum), Embedder seam, NoEmbedder, MemoryRules, SemanticMemory
+│   └── Persona.kt                  Recall grows `remembered`, empty by default
+├── ml/
+│   ├── GemmaEmbedder.kt            LiteRT-LM EmbeddingEngine behind the Embedder seam, CPU, lazy
+│   └── KoogFriend.kt               recollect before agent.run; the strategy adds one system message
+└── presentation/
+    └── ChatViewModel.kt            one argument in the factory: embedder = GemmaEmbedder(app)
+app/src/test/java/com/kuza/app/domain/MemoryRulesTest.kt    13 tests, no model needed
+```
+
+How a reply travels now: `PersonaRules.recall` cuts the window as before. `SemanticMemory.recollect`
+takes your lines older than that window (three words or more; the friend's own lines are never
+indexed), embeds any it has not seen, embeds the question, scores by cosine, and keeps the top two
+at or above `MemoryRules.MIN_SCORE`. `MemoryRules.note` quotes them in one sentence, which the agent's
+strategy adds as a second system message; `GemmaClient` already joins system messages into the one
+instruction the engine takes. If nothing clears the floor, nothing is added and the prompt is week 7's.
+
+What it is not: it is not a tool. Week 7's article said retrieval would plug in as a Koog tool. A
+tool is called when the model decides to call it, and `GemmaClient` offers the model no tools (it
+answers under a JSON grammar). So retrieval is a step the code takes on every reply. It is also not
+persistent: Kuza has no database yet, so the index lives as long as the ViewModel and is rebuilt
+from nothing on the next launch. And it is not a vector database: it is a `HashMap` and a loop.
+
+Install the embedding model (optional; without it the app behaves exactly as in week 7):
+
+```bash
+# about 165 MB, from huggingface.co/litert-community/embeddinggemma-2-text-270m-litert-lm
+adb push embeddinggemma-2-text-270m.litertlm /data/local/tmp/
+adb shell run-as com.kuza.app cp /data/local/tmp/embeddinggemma-2-text-270m.litertlm files/
+```
+
+To see it work: chat past a dozen lines, having said something specific early ("My sister Amina
+arrives on Friday"), then ask about it. `adb logcat -s KoogFriend GemmaEmbedder` shows the model
+load time and one line of scores per reply (numbers only, never the chat).
+
+What changed in the build: nothing. No new dependency and no version change. `EmbeddingEngine`,
+`EmbeddingEngineConfig`, `EmbeddingOptions` and `InputData.Text` are in
+`com.google.ai.edge.litertlm:litertlm-android`, the artifact week 4 added.
+
+Device requirements: week 4's (arm64-v8a or x86_64, the Gemma file, CPU backend), plus the 165 MB
+embedding file and the memory for a second model. We have no measurement of our own. The Confetti
+write-up (johnoreilly.dev, 13 Oct 2026) reports about 150 ms per embedding and about 460 MB of
+native memory on CPU for this same model, and about 42 ms and 70 MB on a Tensor G5 NPU with the
+chip-specific file. The engine is created on first use, so a chat shorter than the window never
+loads it.
+
+Honest notes:
+
+- Compile verification is on Ali's machine. In the session, a standalone `kotlinc` 2.2.20 compiled
+  `Memory.kt`, `Persona.kt`, `Models.kt`, `ReplyRules.kt`, `ReplyCleaner.kt` and `MemoryRulesTest.kt`
+  against small stand-ins for JUnit, `runTest` and the `ReplyShape` types, and all 13 tests passed.
+  That is not Gradle and not Android. `GemmaEmbedder.kt`, `KoogFriend.kt` and `ChatViewModel.kt`
+  were not compiled at all.
+- The first thing to check: `./gradlew :app:testDebugUnitTest`, then `:app:assembleDebug`. The
+  most likely compile complaint is in `KoogFriend.kt`, the line `MemoryRules.note(...)?.let { system(it) }`
+  inside `appendPrompt`: `PromptBuilder.system(content: String)` was read in the Koog 1.3.0 sources,
+  but that it resolves inside this lambda was not compiled.
+- The LiteRT-LM embedding API was read in the v0.19.0 sources, and the same calls are used on 0.18.0
+  by the Confetti app. Whether the published 0.19.0 AAR on Google Maven carries the native side of
+  `EmbeddingEngine` could not be checked: Google Maven and Maven Central were not reachable here.
+- The two task prefixes (`task: search result | query: ` and `title: none | text: `) are taken from
+  Confetti's working code, which cites the model's sentence-transformers config. The model card on
+  Hugging Face could not be opened from the session, and a summary of Google's LiteRT-LM embedding
+  page reads as if it lists different wording. Check the card once; they live in `EmbedTask`.
+- `MIN_SCORE = 0.75` is borrowed, not measured. It is the midpoint of Confetti's relevant (0.82) and
+  unrelated (0.68) scores, which were for conference session descriptions, not chat lines. Read the
+  score line in logcat for a few real chats and move it.
+- A remembered line is the user's text placed in the system instruction. It is quoted, flattened to
+  one line, stripped of double quotes and capped at 160 characters, and it is your own line on your
+  own phone. If a later week indexes anything that is not the user's own words, this needs a second look.
+- Two remembered lines add up to about 440 characters to a prompt whose context is 1,024 tokens. By
+  the four-characters-a-token estimate there is room; nobody counted real tokens.
+- Newer tags exist and were not taken: LiteRT-LM v0.20.1 and Koog 1.4.0.
+
+```bash
+./gradlew :app:testDebugUnitTest     # MemoryRulesTest (13) and the earlier weeks
+./gradlew :app:assembleDebug
+```

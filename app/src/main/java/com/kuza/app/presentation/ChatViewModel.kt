@@ -19,6 +19,7 @@ import com.kuza.app.domain.Suggester
 import com.kuza.app.domain.Summarizer
 import com.kuza.app.domain.Summary
 import com.kuza.app.ml.GeminiNanoSummarizer
+import com.kuza.app.ml.GemmaEmbedder
 import com.kuza.app.ml.GemmaFriend
 import com.kuza.app.ml.KoogFriend
 import com.kuza.app.ml.SmartReplySuggester
@@ -82,11 +83,16 @@ class ChatViewModel(
         // same seam; the wiring did not need to know.
         // Week 7: the friend is a Koog agent with a persona and a short memory. Gemma is still the
         // model and the script is still the last rung; the agent stands in front of both. One line.
+        // Week 8: the friend gets a book. EmbeddingGemma 2 embeds the lines that fell out of his window,
+        // and the ones that bear on your question are handed back before he speaks. One argument.
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 ChatViewModel(
-                    replier = KoogFriend(GemmaFriend(app, fallback = ScriptedFriend())),
+                    replier = KoogFriend(
+                        GemmaFriend(app, fallback = ScriptedFriend()),
+                        embedder = GemmaEmbedder(app),
+                    ),
                     suggester = SmartReplySuggester(),
                     summarizer = GeminiNanoSummarizer(app),
                 )

@@ -45,7 +45,16 @@ data class Turn(val author: Author, val text: String)
  * must answer. This is the whole of the friend's memory. Nothing is kept between replies, so what
  * is not in here was never said, as far as the model knows.
  */
-data class Recall(val earlier: List<Turn>, val asking: String)
+data class Recall(
+    val earlier: List<Turn>,
+    val asking: String,
+    /**
+     * Week 8: lines of yours that fell out of [earlier] and were fetched back because they bear on
+     * [asking]. Empty for a short chat, a phone with no embedding model, or a question that nothing
+     * old has anything to say about. See [MemoryRules].
+     */
+    val remembered: List<Turn> = emptyList(),
+)
 
 /**
  * The rules around the persona, pure and tested without a device or an agent framework. [system]

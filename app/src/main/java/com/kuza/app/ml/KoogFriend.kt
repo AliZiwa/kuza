@@ -15,6 +15,8 @@ import ai.koog.prompt.message.ResponseMetaInfo
 import ai.koog.utils.time.KoogClock
 import android.util.Log
 import com.kuza.app.domain.Author
+import com.kuza.app.domain.Embedder
+import com.kuza.app.domain.MemoryRules
 import com.kuza.app.domain.Message
 import com.kuza.app.domain.ModelBacked
 import com.kuza.app.domain.ModelStatus
@@ -24,6 +26,8 @@ import com.kuza.app.domain.Recall
 import com.kuza.app.domain.Replier
 import com.kuza.app.domain.Reply
 import com.kuza.app.domain.ReplyShape
+import com.kuza.app.domain.NoEmbedder
+import com.kuza.app.domain.SemanticMemory
 import com.kuza.app.domain.Turn
 import kotlinx.coroutines.CancellationException
 import ai.koog.prompt.message.Message as KoogMessage
@@ -47,6 +51,12 @@ import ai.koog.prompt.message.Message as KoogMessage
  *
  * [friendAgent] is the agent: a persona as the system prompt, a functional strategy that lays out
  * the remembered turns and asks once. No tools. No loop. One model call per run.
+ *
+ * Week 8: retrieval before reply. Week 7's article said retrieval would plug in as a tool. It did
+ * not. A tool is something the model decides to call, and this model is a 2B one answering under a
+ * JSON grammar with no tool channel ([GemmaClient] refuses tools outright). So the code opens the
+ * book on every reply ([KoogFriend.replyTyped]), and the agent is handed the page as part of its
+ * [Recall]. The strategy below grew by one line.
  */
 data object OnDevice : LLMProvider("kuza-litertlm", "LiteRT-LM on this phone")
 
@@ -113,6 +123,9 @@ fun friendAgent(executor: PromptExecutor, persona: Persona): AIAgent<Recall, Str
     llmModel = GEMMA_4_E2B,
     strategy = functionalStrategy<Recall, String>("friend") { recall ->
         appendPrompt {
+            // Week 8: what was fetched from the book, as a second system message. GemmaClient joins
+            // system messages into the one instruction the engine takes. Nothing fetched, nothing added.
+            MemoryRules.note(recall.remembered)?.let { system(it) }
             recall.earlier.forEach { turn ->
                 if (turn.author == Author.You) user(turn.text) else assistant(turn.text)
             }
@@ -132,9 +145,16 @@ fun friendAgent(executor: PromptExecutor, persona: Persona): AIAgent<Recall, Str
 class KoogFriend(
     private val gemma: GemmaFriend,
     private val persona: Persona = Persona.Juma,
+    /** Week 8: what turns a line into a vector. [NoEmbedder] means a window and no book, as in week 7. */
+    private val embedder: Embedder = NoEmbedder,
 ) : Replier, ModelBacked by gemma, AutoCloseable {
 
     private val agent = friendAgent(MultiLLMPromptExecutor(GemmaClient(gemma, persona.name)), persona)
+
+    // Week 8: scores go to the log so the floor can be tuned. Numbers only. Never the lines.
+    private val memory = SemanticMemory(embedder) { scores ->
+        if (scores.isNotEmpty()) Log.i(TAG, "memory scores (floor ${MemoryRules.MIN_SCORE}): ${scores.sorted()}")
+    }
 
     override suspend fun reply(transcript: List<Message>): String? = replyTyped(transcript)?.text
 
@@ -145,8 +165,19 @@ class KoogFriend(
         gemma.warmUp()
         if (gemma.status.value !is ModelStatus.Ready) return gemma.replyTyped(transcript)
 
+        // Week 8: retrieval before reply, decided by the code, not the model. A book that cannot be
+        // opened costs the friend his long memory for this line, not his voice.
+        val remembered = try {
+            memory.recollect(transcript, recall)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "The book would not open", e)
+            emptyList()
+        }
+
         val raw = try {
-            agent.run(recall)
+            agent.run(recall.copy(remembered = remembered))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -157,7 +188,10 @@ class KoogFriend(
         return ReplyShape.parse(raw, transcript, speaker = persona.name) { logCleaning(TAG, it) }
     }
 
-    override fun close() = gemma.close()
+    override fun close() {
+        (embedder as? AutoCloseable)?.close()
+        gemma.close()
+    }
 
     private companion object {
         const val TAG = "KoogFriend"
